@@ -6,10 +6,14 @@ import {
   formatClock,
   liveCurrentHoldMs,
   liveElapsedMs,
+  liveIsNearEnd,
+  liveIsTimeEnded,
+  liveOverMs,
   liveRemainingMs,
   liveTotalHoldMs,
   officeSnapshot,
   settingsForShift,
+  taskAssignedMs,
 } from "@/lib/employee";
 import { AppSettings, TaskItem } from "@/lib/types";
 
@@ -41,25 +45,34 @@ export function TaskTimerPanel({ task }: { task: TaskItem }) {
     () => liveRemainingMs(task, settings ? settingsForShift(settings, task.shift) : null, now),
     [now, settings, task]
   );
+  const shiftSettings = settings ? settingsForShift(settings, task.shift) : null;
+
   const currentHoldMs = useMemo(
-    () => liveCurrentHoldMs(task, settings ? settingsForShift(settings, task.shift) : null, now),
-    [now, settings, task]
+    () => liveCurrentHoldMs(task, shiftSettings, now),
+    [now, shiftSettings, task]
   );
   const totalHoldMs = useMemo(
-    () => liveTotalHoldMs(task, settings ? settingsForShift(settings, task.shift) : null, now),
-    [now, settings, task]
+    () => liveTotalHoldMs(task, shiftSettings, now),
+    [now, shiftSettings, task]
   );
+  const isTimeEnded = useMemo(
+    () => liveIsTimeEnded(task, shiftSettings, now),
+    [now, shiftSettings, task]
+  );
+  const isNearEnd = useMemo(
+    () => liveIsNearEnd(task, shiftSettings, now),
+    [now, shiftSettings, task]
+  );
+  const overMs = useMemo(() => liveOverMs(task, shiftSettings, now), [now, shiftSettings, task]);
 
   const allotted =
     task.effectiveAssignedDurationMinutes ?? task.assignedDurationMinutes ?? null;
-  const assignedMs =
-    task.assignedDurationMs ?? (allotted != null ? allotted * 60_000 : null);
+  const assignedMs = taskAssignedMs(task);
   const progress =
     assignedMs && assignedMs > 0 ? Math.min(1, elapsedMs / assignedMs) : 0;
   const started = task.status !== "not_started";
   const onHold = task.status === "on_hold" && !task.breakPaused;
   const afterHours = task.afterHoursKind === "catch_up" || task.afterHoursKind === "extra";
-  const shiftSettings = settings ? settingsForShift(settings, task.shift) : null;
   const office = shiftSettings ? officeSnapshot(shiftSettings, new Date(now)) : null;
   const officeClosed =
     Boolean(task.timerActive) &&
@@ -111,16 +124,32 @@ export function TaskTimerPanel({ task }: { task: TaskItem }) {
         <div>
           <p
             className={`font-mono text-[28px] font-extrabold leading-none tracking-tight ${
-              task.isNearEnd || task.isTimeEnded ? "text-error" : ""
+              isNearEnd || isTimeEnded ? "text-error" : ""
             }`}
           >
-            {remainingMs == null ? "--:--:--" : formatClock(remainingMs)}
+            {remainingMs == null
+              ? "--:--:--"
+              : isTimeEnded
+                ? formatClock(overMs)
+                : formatClock(remainingMs)}
           </p>
           <p className="mt-1 text-xs font-semibold text-muted">
-            {remainingMs == null ? "No admin time yet" : "Remaining"}
+            {remainingMs == null
+              ? "No admin time yet"
+              : isTimeEnded
+                ? overMs > 0
+                  ? "Over allotted"
+                  : "Time ended"
+                : "Remaining"}
           </p>
         </div>
       </div>
+
+      {isTimeEnded && task.status !== "completed" && (task.timeGapMs ?? 0) <= 0 ? (
+        <p className="text-xs font-bold text-error">
+          Assigned time has ended. Up to 1 hour over is allowed without a time-gap reason.
+        </p>
+      ) : null}
 
       {!task.breakPaused && (totalHoldMs > 0 || onHold) ? (
         <p className="text-xs font-semibold text-muted">

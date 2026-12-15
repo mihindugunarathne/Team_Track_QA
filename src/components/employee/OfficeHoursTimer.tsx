@@ -205,7 +205,9 @@ export function OfficeHoursTimer({
       {currentTask && snapshot.status === "active" ? (
         <div className="border-t border-border pt-4">
           <p className="text-xs font-semibold text-text-muted">Currently working on</p>
-          <p className="mt-1 text-base font-bold">{currentTask.taskName}</p>
+          <p className="mt-1 line-clamp-2 break-words text-base font-bold">
+            {currentTask.taskName}
+          </p>
           <p className="mt-0.5 text-[13px] text-muted">
             {startedAgoLabel(currentTask.startedAt) ||
               currentTask.project?.name ||

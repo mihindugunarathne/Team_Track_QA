@@ -22,6 +22,7 @@ import { TaskKindView } from "@/lib/types";
 import { usesBugReport, usesTechnicalDocuments } from "@/lib/taskTypes";
 import { ApproximateTimeField } from "@/components/ApproximateTimeField";
 import { approximateTimeError, developerApproximateTimeOptional, formatApproximateTime } from "@/lib/approximateTime";
+import { httpsUrlError } from "@/lib/httpsUrl";
 
 type FieldKey = "name" | "time" | "ticket" | "owner" | "project" | "taskType";
 
@@ -109,7 +110,11 @@ function CreateTaskForm() {
     const nextOwner = canAssign ? ownerId || user?.id || "" : user?.id ?? "";
     const nextErrors: Partial<Record<FieldKey, string>> = {};
     if (!taskName.trim()) nextErrors.name = "Task name is required.";
-    if (!trelloTicketLink.trim()) nextErrors.ticket = "Ticket link is required.";
+    const ticketErr = httpsUrlError(trelloTicketLink, {
+      required: true,
+      requiredMessage: "Ticket link is required.",
+    });
+    if (ticketErr) nextErrors.ticket = ticketErr;
     const timeError = approximateTimeError(approxHours, approxMinutes, !timeOptional);
     if (timeError) nextErrors.time = timeError;
     if (stages.length) {
@@ -127,6 +132,13 @@ function CreateTaskForm() {
       return;
     }
     if (!kind) return;
+    if (usesBugReport(kind.name)) {
+      const bugErr = httpsUrlError(bugReportLink, { required: false });
+      if (bugErr) {
+        setError(notifyErrorMessage(bugErr));
+        return;
+      }
+    }
     setLoading(true);
     setError("");
     setFieldErrors({});
@@ -267,6 +279,8 @@ function CreateTaskForm() {
           clearFieldError("ticket");
         }}
         error={fieldErrors.ticket}
+        placeholder="https://..."
+        inputMode="url"
       />
       {canAssign && !stages.length ? (
       <label className="block">
@@ -556,12 +570,14 @@ function Input({
   onChange,
   placeholder,
   error,
+  inputMode,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
   error?: string;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
 }) {
   return (
     <label className="block">
@@ -569,6 +585,7 @@ function Input({
       <input
         value={value}
         placeholder={placeholder}
+        inputMode={inputMode}
         onChange={(e) => onChange(e.target.value)}
         className={error ? "field border-error ring-1 ring-error" : "field"}
         aria-invalid={Boolean(error)}

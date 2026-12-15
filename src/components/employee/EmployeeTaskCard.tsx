@@ -124,12 +124,11 @@ export function EmployeeTaskCard({
               Open
             </Link>
           ) : null}
-          <Link
-            href={`/tasks/${task.id}/edit`}
-            className="btn-ghost"
-          >
-            Edit
-          </Link>
+          {canMutate ? (
+            <Link href={`/tasks/${task.id}/edit`} className="btn-ghost">
+              Edit
+            </Link>
+          ) : null}
           {task.trelloTicketLink ? (
             <a
               href={task.trelloTicketLink}

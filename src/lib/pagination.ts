@@ -1,5 +1,8 @@
 export const DEFAULT_PAGE_SIZE = 20;
 
+/** Tasks list / load-more on `/tasks` (team + my). */
+export const TASKS_LIST_PAGE_SIZE = 10;
+
 export type CursorPage<T> = {
   items: T[];
   hasMore: boolean;

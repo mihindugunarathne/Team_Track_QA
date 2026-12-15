@@ -10,6 +10,7 @@ import { OfficeHoursTimer } from "@/components/employee/OfficeHoursTimer";
 import { BreakControls } from "@/components/employee/BreakControls";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { apiRequest } from "@/lib/api";
+import { checklistIncompleteMessage } from "@/lib/taskChecklist";
 import {
   fetchAppSettings,
   fetchBreakPolicy,
@@ -234,9 +235,13 @@ export function EmployeeHome() {
             }
           }}
           onComplete={() => {
-            if (active && user?.id) {
-              void run(active.id, () => completeTask(active.id, user.id));
+            if (!active || !user?.id) return;
+            const block = checklistIncompleteMessage(active);
+            if (block) {
+              setError(block);
+              return;
             }
+            void run(active.id, () => completeTask(active.id, user.id));
           }}
           onViewTimesheet={() => router.push("/timesheet")}
         />
@@ -285,7 +290,7 @@ export function EmployeeHome() {
             {next.map((task) => (
               <div key={task.id} className="card flex items-center gap-4 p-4">
                 <Link href={`/tasks/${task.id}`} className="min-w-0 flex-1">
-                  <p className="font-bold">{task.taskName}</p>
+                  <p className="line-clamp-2 break-words font-bold">{task.taskName}</p>
                   <p className="text-[13px] text-muted">{task.project?.name || "Personal"}</p>
                   <p
                     className={`mt-1 text-[13px] ${

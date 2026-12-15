@@ -141,7 +141,7 @@ export function TaskDiscussion({
   }
 
   return (
-    <section className="rounded-2xl border border-border bg-surface p-4 shadow-[0_1px_2px_rgba(21,32,51,0.05)]">
+    <section className="min-w-0 overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-[0_1px_2px_rgba(21,32,51,0.05)]">
       <div className="segment mb-4 w-fit">
         <button
           type="button"
@@ -173,12 +173,16 @@ export function TaskDiscussion({
             <p className="text-sm text-muted">No comments yet. Leave the first note.</p>
           ) : (
             comments.map((item) => (
-              <article key={item.id} className="rounded-xl bg-background px-3 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-extrabold">{item.authorName}</p>
-                  <p className="text-xs text-muted">{formatRelativeTime(item.createdAt)}</p>
+              <article key={item.id} className="min-w-0 overflow-hidden rounded-xl bg-background px-3 py-3">
+                <div className="flex min-w-0 items-center justify-between gap-3">
+                  <p className="min-w-0 truncate text-sm font-extrabold">{item.authorName}</p>
+                  <p className="shrink-0 text-xs text-muted">
+                    {formatRelativeTime(item.createdAt)}
+                  </p>
                 </div>
-                <p className="mt-1 text-sm leading-6">{item.body}</p>
+                <p className="mt-1 break-words text-sm leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap">
+                  {item.body}
+                </p>
               </article>
             ))
           )}
@@ -192,14 +196,15 @@ export function TaskDiscussion({
               {loadingMore ? "Loading…" : "Load earlier comments"}
             </button>
           ) : null}
-          <div className="flex gap-2">
-            <input
-              className="field flex-1"
+          <div className="flex min-w-0 items-end gap-2">
+            <textarea
+              className="field min-h-11 min-w-0 flex-1 resize-y"
+              rows={2}
               value={body}
               onChange={(event) => setBody(event.target.value)}
               placeholder="Write a comment"
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
+                if (event.key === "Enter" && !event.shiftKey) {
                   event.preventDefault();
                   void send();
                 }
@@ -225,15 +230,19 @@ export function TaskDiscussion({
               return (
                 <article
                   key={item.id}
-                  className="flex items-start gap-3 rounded-xl bg-background px-3 py-3"
+                  className="flex min-w-0 items-start gap-3 overflow-hidden rounded-xl bg-background px-3 py-3"
                 >
-                  <StatusBadge
-                    label={activityTypeLabel(item.type)}
-                    background={tone.bg}
-                    color={tone.fg}
-                  />
+                  <div className="shrink-0">
+                    <StatusBadge
+                      label={activityTypeLabel(item.type)}
+                      background={tone.bg}
+                      color={tone.fg}
+                    />
+                  </div>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold leading-5">{item.message}</p>
+                    <p className="break-words text-sm font-semibold leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap">
+                      {item.message}
+                    </p>
                     <p className="mt-1 text-xs text-muted">
                       {item.authorName || "System"}
                       {item.createdAt

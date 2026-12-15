@@ -141,12 +141,11 @@ export default function TaskDetailPage() {
               ) : null}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Link
-                href={`/tasks/${task.id}/edit`}
-                className="btn-ghost"
-              >
-                Edit
-              </Link>
+              {canMutate ? (
+                <Link href={`/tasks/${task.id}/edit`} className="btn-ghost">
+                  Edit
+                </Link>
+              ) : null}
               {canMutate ? (
                 <button
                   type="button"

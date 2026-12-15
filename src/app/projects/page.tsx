@@ -286,7 +286,9 @@ function AdminProjectsPage() {
               setDeleting(true);
               setError("");
               try {
-                await apiRequest(`/api/admin/projects/${pendingDelete.id}`, { method: "DELETE" });
+                await apiRequest(`/api/admin/projects/${pendingDelete.id}/delete`, {
+                  method: "POST",
+                });
                 setProjects((prev) => prev.filter((item) => item.id !== pendingDelete.id));
                 setPendingDelete(null);
                 notifySuccess("Project deleted.");

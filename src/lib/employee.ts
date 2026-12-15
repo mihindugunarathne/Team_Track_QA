@@ -214,20 +214,66 @@ export function liveElapsedMs(
   return Math.max(0, task.elapsedMs ?? elapsed);
 }
 
+export function taskAssignedMs(task: TaskItem) {
+  if (task.assignedDurationMs != null) return task.assignedDurationMs;
+  const minutes =
+    task.effectiveAssignedDurationMinutes ?? task.assignedDurationMinutes ?? null;
+  return minutes != null ? minutes * 60_000 : null;
+}
+
 export function liveRemainingMs(
   task: TaskItem,
   settings: AppSettings | null,
   now = Date.now()
 ) {
-  const assignedMs =
-    task.assignedDurationMs ??
-    (task.effectiveAssignedDurationMinutes != null
-      ? task.effectiveAssignedDurationMinutes * 60_000
-      : task.assignedDurationMinutes != null
-        ? task.assignedDurationMinutes * 60_000
-        : null);
+  const assignedMs = taskAssignedMs(task);
   if (assignedMs == null) return null;
   return Math.max(0, assignedMs - liveElapsedMs(task, settings, now));
+}
+
+export function liveOverMs(task: TaskItem, settings: AppSettings | null, now = Date.now()) {
+  const assignedMs = taskAssignedMs(task);
+  if (assignedMs == null) return 0;
+  return Math.max(0, liveElapsedMs(task, settings, now) - assignedMs);
+}
+
+export function liveIsTimeEnded(
+  task: TaskItem,
+  settings: AppSettings | null,
+  now = Date.now()
+) {
+  const assignedMs = taskAssignedMs(task);
+  if (assignedMs == null) return false;
+  if (task.status === "completed" || task.status === "not_started") return false;
+  return liveElapsedMs(task, settings, now) >= assignedMs;
+}
+
+export function liveIsTaskOverdue(task: TaskItem, now = Date.now()) {
+  if (task.status === "completed") return false;
+  if (task.status === "overdue") return true;
+  if (task.isTimeEnded) return true;
+  return liveIsTimeEnded(task, null, now);
+}
+
+export function liveIsNearEnd(
+  task: TaskItem,
+  settings: AppSettings | null,
+  now = Date.now()
+) {
+  const assignedMs = taskAssignedMs(task);
+  const remainingMs = liveRemainingMs(task, settings, now);
+  if (assignedMs == null || remainingMs == null || liveIsTimeEnded(task, settings, now)) {
+    return false;
+  }
+  const nearThresholdMs = Math.min(
+    5 * 60_000,
+    Math.max(60_000, Math.floor(assignedMs * 0.1))
+  );
+  return (
+    remainingMs <= nearThresholdMs &&
+    Boolean(task.timerActive) &&
+    (task.status === "running" || task.status === "on_hold")
+  );
 }
 
 export function liveCurrentHoldMs(

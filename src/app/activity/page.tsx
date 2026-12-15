@@ -210,7 +210,7 @@ export default function ActivityPage() {
                   const tone = activityTypeTone(item.type);
                   const taskHref = item.task?.id ? `/tasks/${item.task.id}` : null;
                   return (
-                    <article key={item.id} className="card p-4">
+                    <article key={item.id} className="card min-w-0 overflow-hidden p-4">
                       <div className="flex items-start gap-3">
                         <Avatar name={item.authorName || "System"} size={40} />
                         <div className="min-w-0 flex-1">
@@ -241,7 +241,9 @@ export default function ActivityPage() {
                               </span>
                             )}
                           </div>
-                          <p className="mt-1 text-sm leading-6">{item.message}</p>
+                          <p className="mt-1 break-words text-sm leading-6 [overflow-wrap:anywhere] whitespace-pre-wrap">
+                            {item.message}
+                          </p>
                           <p className="mt-1 text-xs text-muted">
                             {item.authorName || "System"}
                             {item.createdAt

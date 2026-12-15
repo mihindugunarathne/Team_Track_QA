@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { MAX_UPLOAD_FILE_LABEL, uploadFileSizeError } from "@/lib/uploadLimits";
 
 export const TECHNICAL_DOC_ACCEPT =
   ".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -37,7 +38,9 @@ export function DocumentUploadField({
   return (
     <div className="rounded-xl border border-border bg-background p-3">
       <p className="text-sm font-bold">{label}</p>
-      <p className="mt-0.5 text-xs font-semibold text-muted">{hint}</p>
+      <p className="mt-0.5 text-xs font-semibold text-muted">
+        {hint} Maximum {MAX_UPLOAD_FILE_LABEL} per file.
+      </p>
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
@@ -55,6 +58,12 @@ export function DocumentUploadField({
           if (!next) return;
           if (!allowedDocument(next)) {
             setError("Use a PDF, DOC, or DOCX file.");
+            event.target.value = "";
+            return;
+          }
+          const sizeError = uploadFileSizeError(next.size);
+          if (sizeError) {
+            setError(sizeError);
             event.target.value = "";
             return;
           }

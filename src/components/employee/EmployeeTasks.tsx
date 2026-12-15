@@ -15,16 +15,27 @@ import { FilterChips } from "@/components/ui/FilterChips";
 import { LoadMoreButton } from "@/components/ui/LoadMore";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { apiRequest } from "@/lib/api";
-import { mergeById } from "@/lib/pagination";
+import { mergeById, TASKS_LIST_PAGE_SIZE } from "@/lib/pagination";
 import { endBreak, fetchBreakPolicy, fetchTasks, startBreak } from "@/lib/employee";
-import { isTaskOwner } from "@/lib/permissions";
+import { canMutateOwnedTask } from "@/lib/permissions";
 import { formatDurationMs, taskStatusTone } from "@/lib/pmUi";
 import { TaskCalendar } from "@/components/TaskCalendar";
-import { scheduleCounts, scheduleSections, TaskHorizon } from "@/lib/taskSchedule";
+import {
+  isTaskOverdue,
+  scheduleCounts,
+  scheduleSections,
+  taskMatchesStatusColumn,
+  TaskHorizon,
+} from "@/lib/taskSchedule";
 import { BreakPolicy, TaskItem, TaskStatus } from "@/lib/types";
 
 type FilterId = "all" | TaskStatus;
 type ViewId = "list" | "kanban" | "calendar";
+
+function tasksApiStatus(filter: FilterId) {
+  if (filter === "all" || filter === "completed") return filter === "completed" ? "completed" : undefined;
+  return undefined;
+}
 
 const FILTERS: { id: FilterId; label: string }[] = [
   { id: "all", label: "All" },
@@ -53,9 +64,7 @@ export function EmployeeTasks() {
   const router = useRouter();
   const { user, has } = useAuth();
   function canMutateTask(task: TaskItem) {
-    if (has("tasks")) return true;
-    if (!has("task_edit")) return false;
-    return isTaskOwner(user?.id, task);
+    return canMutateOwnedTask(user?.permissions, user?.role, user?.id, task);
   }
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [filter, setFilter] = useState<FilterId>("all");
@@ -88,7 +97,7 @@ export function EmployeeTasks() {
     if (!user?.id) return { tasks: [] as TaskItem[], hasMore: false, nextBefore: null };
     return fetchTasks({
       userId: user.id,
-      status: filter === "all" ? undefined : filter,
+      status: tasksApiStatus(filter),
       horizon: view === "list" ? horizon : undefined,
       month:
         view === "calendar"
@@ -97,6 +106,7 @@ export function EmployeeTasks() {
       projectId: projectId === "all" ? undefined : projectId,
       q: search || undefined,
       before,
+      limit: TASKS_LIST_PAGE_SIZE,
     });
   }
 
@@ -204,12 +214,16 @@ export function EmployeeTasks() {
     });
   }, [projectId, query, tasks]);
 
-  const filtered = useMemo(
-    () => (filter === "all" ? scoped : scoped.filter((task) => task.status === filter)),
-    [filter, scoped]
-  );
+  const filtered = useMemo(() => {
+    if (filter === "all") return scoped;
+    if (filter === "overdue") return scoped.filter((task) => isTaskOverdue(task));
+    return scoped.filter((task) => task.status === filter);
+  }, [filter, scoped]);
 
-  const sections = useMemo(() => scheduleSections(filtered, horizon), [filtered, horizon]);
+  const sections = useMemo(
+    () => scheduleSections(filtered, horizon, new Date(), filter),
+    [filtered, horizon, filter]
+  );
   const horizonTasks = useMemo(() => sections.flatMap((section) => section.data), [sections]);
   const counts = useMemo(() => scheduleCounts(scoped), [scoped]);
 
@@ -335,7 +349,9 @@ export function EmployeeTasks() {
       ) : view === "kanban" ? (
         <div className="grid gap-3 overflow-x-auto md:grid-cols-5">
           {COLUMNS.map((column) => {
-            const columnTasks = horizonTasks.filter((task) => task.status === column.key);
+            const columnTasks = horizonTasks.filter((task) =>
+              taskMatchesStatusColumn(task, column.key)
+            );
             const tone = taskStatusTone(column.key);
             return (
               <section key={column.key} className="min-h-64 min-w-48 rounded-2xl bg-white/70 p-3">

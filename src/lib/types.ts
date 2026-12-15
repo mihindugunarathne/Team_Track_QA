@@ -679,11 +679,7 @@ export type ProjectStatus =
   | "cancelled"
   | "archived";
 
-export const OPEN_PROJECT_STATUSES: ProjectStatus[] = [
-  "planning",
-  "active",
-  "on_hold",
-];
+export const OPEN_PROJECT_STATUSES: ProjectStatus[] = ["planning", "active"];
 
 export function isAssignableProject(
   project: { id: string; status: string },
@@ -860,7 +856,7 @@ export type AppSettings = {
 export const PROJECT_STATUSES: { id: ProjectStatus; label: string }[] = [
   { id: "planning", label: "Planning" },
   { id: "active", label: "Active" },
-  { id: "on_hold", label: "On Hold" },
+  { id: "on_hold", label: "On hold" },
   { id: "completed", label: "Completed" },
   { id: "cancelled", label: "Cancelled" },
 ];

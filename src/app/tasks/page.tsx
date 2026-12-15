@@ -3,12 +3,13 @@
 import { notifyError, notifyErrorMessage, notifySuccess } from "@/lib/notify";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthGate";
 import { EmployeeTasks } from "@/components/employee/EmployeeTasks";
 import { WorkScopeToggle } from "@/components/ui/WorkScopeToggle";
 import { apiRequest } from "@/lib/api";
-import { mergeById } from "@/lib/pagination";
+import { mergeById, TASKS_LIST_PAGE_SIZE } from "@/lib/pagination";
 import { fetchTasks } from "@/lib/employee";
 import { PageHeader } from "@/components/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -17,14 +18,24 @@ import { FilterChips } from "@/components/ui/FilterChips";
 import { Avatar } from "@/components/ui/Avatar";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { LoadMoreButton } from "@/components/ui/LoadMore";
+import { LiveTaskStatusBadge } from "@/components/employee/LiveTaskStatusBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import { displayTaskStatus, formatDurationMs, formatTaskStartedAt, taskStatusTone } from "@/lib/pmUi";
+import {
+  displayTaskStatusForTask,
+  formatDurationMs,
+  formatTaskStartedAt,
+  taskStatusTone,
+  taskStatusToneForTask,
+} from "@/lib/pmUi";
 import { TaskDocuments } from "@/components/TaskDocuments";
 import { TaskKindChecklist } from "@/components/TaskKindChecklist";
 import { TaskTimerPanel } from "@/components/employee/TaskTimerPanel";
 import { TaskDiscussion } from "@/components/employee/TaskDiscussion";
 import { AdminUser, TaskItem, TaskStatus } from "@/lib/types";
 import { TaskCalendar } from "@/components/TaskCalendar";
+import { canMutateOwnedTask } from "@/lib/permissions";
+import { checklistIncompleteMessage } from "@/lib/taskChecklist";
+import { isTaskOverdue, statusSummaryCounts, taskMatchesStatusColumn } from "@/lib/taskSchedule";
 import { groupWorkflowTasks, workTasks } from "@/lib/taskWorkflow";
 import { WorkflowPipeline } from "@/components/WorkflowPipeline";
 
@@ -32,7 +43,7 @@ const FILTERS: { id: "all" | TaskStatus; label: string }[] = [
   { id: "all", label: "All" },
   { id: "running", label: "Running" },
   { id: "on_hold", label: "On hold" },
-  { id: "overdue", label: "Time ended" },
+  { id: "overdue", label: "Overdue" },
   { id: "not_started", label: "Not started" },
   { id: "completed", label: "Completed" },
 ];
@@ -44,6 +55,33 @@ const COLUMNS: { key: TaskStatus; label: string; hint: string }[] = [
   { key: "overdue", label: "Overdue", hint: "Assigned time ended" },
   { key: "completed", label: "Completed", hint: "Done" },
 ];
+
+const TASKS_SCOPE_STORAGE_KEY = "tasks-work-scope";
+
+type WorkScope = "mine" | "team";
+
+function scopeFromParam(value: string | null): WorkScope | null {
+  return value === "mine" || value === "team" ? value : null;
+}
+
+function storedTasksScope(): WorkScope | null {
+  if (typeof window === "undefined") return null;
+  return scopeFromParam(sessionStorage.getItem(TASKS_SCOPE_STORAGE_KEY));
+}
+
+function persistTasksScope(scope: WorkScope) {
+  if (typeof window === "undefined") return;
+  sessionStorage.setItem(TASKS_SCOPE_STORAGE_KEY, scope);
+}
+
+function resolveTasksScope(searchParams: URLSearchParams): WorkScope {
+  return scopeFromParam(searchParams.get("scope")) ?? storedTasksScope() ?? "team";
+}
+
+function tasksApiStatus(status: "all" | TaskStatus) {
+  if (status === "all" || status === "completed") return status === "completed" ? "completed" : undefined;
+  return undefined;
+}
 
 function ownerName(task: TaskItem) {
   if (!task.createdBy) return "Unassigned";
@@ -59,21 +97,27 @@ function canClearTimeGap(task: TaskItem) {
   );
 }
 
-function needsLook(task: TaskItem) {
-  return (
-    task.status === "overdue" ||
-    task.isTimeEnded ||
-    Boolean(task.overtimeReason) ||
-    canClearTimeGap(task) ||
-    Boolean(task.afterHoursExtraMs)
-  );
-}
-
 export default function TasksPage() {
   const { isEmployee, has } = useAuth();
   const canTeam = has("tasks");
-  const [scope, setScope] = useState<"mine" | "team">("team");
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const scope = resolveTasksScope(searchParams);
   const showTeam = canTeam && !isEmployee && scope === "team";
+
+  useEffect(() => {
+    persistTasksScope(scope);
+    const fromUrl = scopeFromParam(searchParams.get("scope"));
+    if (fromUrl || scope !== "mine") return;
+    router.replace("/tasks?scope=mine", { scroll: false });
+  }, [scope, searchParams, router]);
+
+  function setScope(next: WorkScope) {
+    persistTasksScope(next);
+    router.replace(next === "mine" ? "/tasks?scope=mine" : "/tasks", {
+      scroll: false,
+    });
+  }
 
   return (
     <div className="space-y-5">
@@ -91,6 +135,7 @@ export default function TasksPage() {
 }
 
 function AdminTasksPage() {
+  const { user } = useAuth();
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [status, setStatus] = useState<"all" | TaskStatus>("all");
@@ -126,13 +171,14 @@ function AdminTasksPage() {
     setLoading(true);
     Promise.all([
       fetchTasks({
-        status: status === "all" ? undefined : status,
+        status: tasksApiStatus(status),
         userId: ownerId === "all" ? undefined : ownerId,
         q: search || undefined,
         month:
           view === "calendar"
             ? `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`
             : undefined,
+        limit: TASKS_LIST_PAGE_SIZE,
       }),
       apiRequest<{ users: AdminUser[] }>("/api/users").catch(
         (): { users: AdminUser[] } => ({ users: [] })
@@ -161,7 +207,7 @@ function AdminTasksPage() {
     setLoadingMore(true);
     try {
       const data = await fetchTasks({
-        status: status === "all" ? undefined : status,
+        status: tasksApiStatus(status),
         userId: ownerId === "all" ? undefined : ownerId,
         q: search || undefined,
         month:
@@ -169,6 +215,7 @@ function AdminTasksPage() {
             ? `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, "0")}`
             : undefined,
         before: nextBefore,
+        limit: TASKS_LIST_PAGE_SIZE,
       });
       setTasks((prev) => mergeById(prev, data.tasks));
       setHasMore(data.hasMore);
@@ -200,34 +247,63 @@ function AdminTasksPage() {
 
   const workScoped = useMemo(() => workTasks(scoped), [scoped]);
 
-  const visible = useMemo(() => {
-    if (status === "all") return scoped;
-    return scoped.filter((task) => task.status === status);
-  }, [scoped, status]);
-
-  const visibleWork = useMemo(() => workTasks(visible), [visible]);
-  const listGroups = useMemo(() => groupWorkflowTasks(visible), [visible]);
-
-  const counts = useMemo(() => {
-    const next = {
-      all: workScoped.length,
-      running: 0,
-      on_hold: 0,
-      overdue: 0,
-      not_started: 0,
-      completed: 0,
-    };
-    for (const task of workScoped) {
-      next[task.status] += 1;
-    }
-    return next;
+  const [listNow, setListNow] = useState(() => Date.now());
+  useEffect(() => {
+    const ticking = workScoped.some(
+      (task) =>
+        task.status === "running" ||
+        task.status === "on_hold" ||
+        task.status === "overdue"
+    );
+    if (!ticking) return;
+    const timer = window.setInterval(() => setListNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, [workScoped]);
 
-  const attention = useMemo(() => workScoped.filter(needsLook), [workScoped]);
+  const visible = useMemo(() => {
+    if (status === "all") return scoped;
+    if (status === "overdue") return scoped.filter((task) => isTaskOverdue(task, listNow));
+    return scoped.filter((task) => task.status === status);
+  }, [listNow, scoped, status]);
+
+  const visibleWork = useMemo(() => workTasks(visible), [visible]);
+  const overdueTasks = useMemo(
+    () => (status === "all" ? workScoped.filter((task) => isTaskOverdue(task, listNow)) : []),
+    [listNow, status, workScoped]
+  );
+
+  const listGroups = useMemo(() => {
+    const source =
+      status === "all"
+        ? visible.filter((task) => !isTaskOverdue(task, listNow))
+        : visible;
+    return groupWorkflowTasks(source);
+  }, [listNow, status, visible]);
+
+  const counts = useMemo(() => statusSummaryCounts(workScoped, listNow), [listNow, workScoped]);
+
+  const filterChips = useMemo(
+    () =>
+      FILTERS.map((item) =>
+        item.id === "overdue" ? { ...item, count: counts.overdue } : item
+      ),
+    [counts.overdue]
+  );
+
+  function canMutateTask(task: TaskItem) {
+    return canMutateOwnedTask(user?.permissions, user?.role, user?.id, task);
+  }
 
   async function moveTask(taskId: string, nextStatus: TaskStatus) {
     const current = tasks.find((task) => task.id === taskId);
     if (!current || current.status === nextStatus) return;
+    if (nextStatus === "completed") {
+      const checklistBlock = checklistIncompleteMessage(current);
+      if (checklistBlock) {
+        setError(checklistBlock);
+        return;
+      }
+    }
 
     const previousStatus = current.status;
     setMovingId(taskId);
@@ -415,37 +491,14 @@ function AdminTasksPage() {
           ))}
         </select>
       </div>
-      <FilterChips items={FILTERS} value={status} onChange={setStatus} />
-
-      {attention.length > 0 && status === "all" && !query ? (
-        <div className="flex flex-wrap gap-2 rounded-2xl border border-warning/20 bg-warning-soft/70 px-4 py-3">
-          <p className="w-full text-xs font-bold uppercase tracking-[0.16em] text-warning">
-            Needs a look · {attention.length}
-          </p>
-          {attention.slice(0, 5).map((task) => (
-            <button
-              key={`attn-${task.id}`}
-              type="button"
-              onClick={() => void openDiscussion(task)}
-              className="rounded-full bg-surface px-3 py-1 text-xs font-bold text-warning"
-            >
-              {task.taskName}
-              {canClearTimeGap(task)
-                ? " · time gap"
-                : task.status === "overdue" || task.isTimeEnded
-                  ? " · time ended"
-                  : task.overtimeReason
-                    ? " · overtime"
-                    : ""}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <FilterChips items={filterChips} value={status} onChange={setStatus} />
 
       {view === "kanban" ? (
         <div className="grid gap-3 overflow-x-auto md:grid-cols-5">
           {COLUMNS.map((column) => {
-            const columnTasks = visibleWork.filter((task) => task.status === column.key);
+            const columnTasks = visibleWork.filter((task) =>
+              taskMatchesStatusColumn(task, column.key)
+            );
             const isOver = dropColumn === column.key;
             const tone = taskStatusTone(column.key);
             return (
@@ -532,8 +585,8 @@ function AdminTasksPage() {
                       ) : null}
                       <div className="my-1.5">
                         <StatusBadge
-                          label={displayTaskStatus(task.status)}
-                          {...taskStatusTone(task.status)}
+                          label={displayTaskStatusForTask(task)}
+                          {...taskStatusToneForTask(task)}
                         />
                       </div>
                       {task.workflowRole ? (
@@ -584,7 +637,7 @@ function AdminTasksPage() {
         <div className="space-y-3">
           {loading ? (
             <CardSkeleton />
-          ) : listGroups.length === 0 ? (
+          ) : listGroups.length === 0 && overdueTasks.length === 0 ? (
             <EmptyState
               title="No tasks"
               body="Create a task or change filters to see work here."
@@ -594,6 +647,46 @@ function AdminTasksPage() {
                 </Link>
               }
             />
+          ) : null}
+          {status === "all" && overdueTasks.length > 0 ? (
+            <section className="space-y-3 rounded-2xl border border-error/25 bg-error-soft/50 p-4">
+              <header className="flex flex-wrap items-end justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-extrabold text-error">
+                    Overdue · {overdueTasks.length}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-muted">Assigned time ended</p>
+                </div>
+                <button
+                  type="button"
+                  className="text-xs font-bold text-error underline"
+                  onClick={() => setStatus("overdue")}
+                >
+                  Show overdue only
+                </button>
+              </header>
+              {overdueTasks.map((task) => (
+                <TaskAssignmentCard
+                  key={`overdue-${task.id}`}
+                  task={task}
+                  estimate={estimates[task.id] ?? EMPTY_ESTIMATE}
+                  onEstimateChange={(value) =>
+                    setEstimates((prev) => ({ ...prev, [task.id]: value }))
+                  }
+                  onAssignTime={() => void assignTime(task)}
+                  onPatchWorkRule={(field, value) => void patchWorkRule(task, field, value)}
+                  onClearGap={() => void clearGap(task)}
+                  onOpenComments={() => void openDiscussion(task)}
+                  onDelete={
+                    canMutateTask(task) ? () => setDeleteTask(task) : undefined
+                  }
+                  canMutate={canMutateTask(task)}
+                  onUpdated={(next) =>
+                    setTasks((prev) => prev.map((item) => (item.id === next.id ? next : item)))
+                  }
+                />
+              ))}
+            </section>
           ) : null}
           {listGroups.map((group) => {
             const cards = group.items.map((task) => (
@@ -608,7 +701,10 @@ function AdminTasksPage() {
                 onPatchWorkRule={(field, value) => void patchWorkRule(task, field, value)}
                 onClearGap={() => void clearGap(task)}
                 onOpenComments={() => void openDiscussion(task)}
-                onDelete={() => setDeleteTask(task)}
+                onDelete={
+                  canMutateTask(task) ? () => setDeleteTask(task) : undefined
+                }
+                canMutate={canMutateTask(task)}
                 onUpdated={(next) =>
                   setTasks((prev) => prev.map((item) => (item.id === next.id ? next : item)))
                 }
@@ -653,37 +749,56 @@ function AdminTasksPage() {
 
       {openTask ? (
         <div className="fixed inset-0 z-20 flex items-end bg-[rgba(15,23,42,0.35)] p-4 sm:items-center sm:justify-center">
-          <div className="card max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-t-3xl p-5 sm:rounded-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div>
+          <div className="card max-h-[80vh] w-full min-w-0 max-w-lg overflow-x-hidden overflow-y-auto rounded-t-3xl p-5 sm:rounded-2xl">
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
                 <h2 className="text-xl font-extrabold">{openTask.taskName}</h2>
                 <p className="mt-1 text-sm text-muted">
                   {ownerName(openTask)}
                   {openTask.project?.name ? ` · ${openTask.project.name}` : ""}
                 </p>
                 <div className="mt-2">
-                  <StatusBadge
-                    label={displayTaskStatus(openTask.status)}
-                    {...taskStatusTone(openTask.status)}
-                  />
+                  <LiveTaskStatusBadge task={openTask} />
                 </div>
               </div>
-              <div className="flex shrink-0 gap-3">
-                <Link href={`/tasks/${openTask.id}`} className="font-bold text-primary">
-                  Open
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Link
+                  href={`/tasks/${openTask.id}`}
+                  className={`${taskModalIconClass} text-primary hover:bg-primary-soft/40`}
+                  aria-label="Open task"
+                  title="Open"
+                >
+                  <ExternalLinkIcon />
                 </Link>
-                <Link href={`/tasks/${openTask.id}/edit`} className="font-bold text-primary">
-                  Edit
-                </Link>
+                {canMutateTask(openTask) ? (
+                  <>
+                    <Link
+                      href={`/tasks/${openTask.id}/edit`}
+                      className={`${taskModalIconClass} text-primary hover:bg-primary-soft/40`}
+                      aria-label="Edit task"
+                      title="Edit"
+                    >
+                      <PencilIcon />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTask(openTask)}
+                      className={`${taskModalIconClass} text-error hover:border-error/30 hover:bg-error-soft`}
+                      aria-label="Delete task"
+                      title="Delete"
+                    >
+                      <TrashIcon />
+                    </button>
+                  </>
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => setDeleteTask(openTask)}
-                  className="font-bold text-error"
+                  onClick={() => setOpenTask(null)}
+                  className={`${taskModalIconClass} text-muted hover:text-foreground`}
+                  aria-label="Close"
+                  title="Close"
                 >
-                  Delete
-                </button>
-                <button onClick={() => setOpenTask(null)} className="font-bold text-muted">
-                  Close
+                  <CloseIcon />
                 </button>
               </div>
             </div>
@@ -744,6 +859,9 @@ type EstimateDraft = { hours: string; minutes: string };
 
 const EMPTY_ESTIMATE: EstimateDraft = { hours: "", minutes: "" };
 
+const taskModalIconClass =
+  "grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border bg-white shadow-sm transition hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/35";
+
 /** Keeps digits only and clamps to `max`, so the draft never holds a negative or oversized value. */
 function wholeNumberInput(value: string, max: number) {
   const digits = value.replace(/\D/g, "");
@@ -760,6 +878,7 @@ function TaskAssignmentCard({
   onClearGap,
   onOpenComments,
   onDelete,
+  canMutate,
   onUpdated,
 }: {
   task: TaskItem;
@@ -769,12 +888,12 @@ function TaskAssignmentCard({
   onPatchWorkRule: (field: "mustFinishToday" | "afterHoursAllowed", value: boolean) => void;
   onClearGap: () => void;
   onOpenComments: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
+  canMutate: boolean;
   onUpdated: (task: TaskItem) => void;
 }) {
   const owner = ownerName(task);
   const category = task.project?.name || "Unassigned";
-  const tone = taskStatusTone(task.status);
   const startedLabel = formatTaskStartedAt(task.startedAt);
   const [checklistError, setChecklistError] = useState("");
 
@@ -817,12 +936,7 @@ function TaskAssignmentCard({
                   <span className="font-semibold text-foreground">Started {startedLabel}</span>
                 </>
               ) : null}
-              <span
-                className="inline-flex min-h-6 items-center rounded-md px-2 text-[12px] font-semibold"
-                style={{ background: tone.bg, color: tone.fg }}
-              >
-                {displayTaskStatus(task.status)}
-              </span>
+              <LiveTaskStatusBadge task={task} />
               {task.workflowLocked ? (
                 <span className="inline-flex min-h-6 items-center rounded-md bg-warning-soft px-2 text-[12px] font-semibold text-warning">
                   Waiting
@@ -847,13 +961,12 @@ function TaskAssignmentCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-1 sm:justify-end">
-          <Link
-            href={`/tasks/${task.id}/edit`}
-            className="btn-ghost"
-          >
-            <PencilIcon />
-            Edit
-          </Link>
+          {canMutate ? (
+            <Link href={`/tasks/${task.id}/edit`} className="btn-ghost">
+              <PencilIcon />
+              Edit
+            </Link>
+          ) : null}
           <button
             type="button"
             onClick={onOpenComments}
@@ -873,14 +986,12 @@ function TaskAssignmentCard({
               Trello
             </a>
           ) : null}
-          <button
-            type="button"
-            onClick={onDelete}
-            className="btn-danger"
-          >
-            <TrashIcon />
-            Delete
-          </button>
+          {onDelete ? (
+            <button type="button" onClick={onDelete} className="btn-danger">
+              <TrashIcon />
+              Delete
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -1008,6 +1119,24 @@ function TaskAssignmentCard({
         </div>
       </div>
     </article>
+  );
+}
+
+function ExternalLinkIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
   );
 }
 

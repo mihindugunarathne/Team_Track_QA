@@ -3,7 +3,7 @@
 import { notifyError } from "@/lib/notify";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/AuthGate";
 import { EmployeeHome } from "@/components/employee/EmployeeHome";
 import { SpecialDayBanners } from "@/components/SpecialDays";
@@ -14,8 +14,13 @@ import { LiveWorkSection } from "@/components/LiveWorkSection";
 import { Avatar } from "@/components/ui/Avatar";
 import { CardSkeleton } from "@/components/ui/Skeleton";
 import { ProgressBar } from "@/components/ui/ProgressBar";
+import { fetchTasks } from "@/lib/employee";
+import { formatDurationMs } from "@/lib/pmUi";
+import { statusSummaryCounts } from "@/lib/taskSchedule";
+import { workTasks } from "@/lib/taskWorkflow";
 import {
   LiveBoard,
+  TaskItem,
   TeamTimesheets,
   WorkspaceSummary,
   fileUrl,
@@ -43,6 +48,8 @@ function AdminHomePage() {
   const [summary, setSummary] = useState<WorkspaceSummary | null>(null);
   const [timesheets, setTimesheets] = useState<TeamTimesheets | null>(null);
   const [live, setLive] = useState<LiveBoard | null>(null);
+  const [teamTasks, setTeamTasks] = useState<TaskItem[]>([]);
+  const [listNow, setListNow] = useState(() => Date.now());
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -51,6 +58,7 @@ function AdminHomePage() {
       apiRequest<WorkspaceSummary>("/api/admin/summary").catch(
         (): WorkspaceSummary | null => null
       ),
+      fetchTasks({ limit: 500 }).catch((): { tasks: TaskItem[] } => ({ tasks: [] })),
       has("timesheets")
         ? apiRequest<{ timesheets: TeamTimesheets | null }>(
             "/api/admin/timesheets?preset=this_week"
@@ -62,14 +70,32 @@ function AdminHomePage() {
           )
         : Promise.resolve({ board: null as LiveBoard | null }),
     ])
-      .then(([workspace, sheet, liveData]) => {
+      .then(([workspace, taskPage, sheet, liveData]) => {
         setSummary(workspace);
+        setTeamTasks(taskPage.tasks);
         setTimesheets(sheet.timesheets);
         setLive(liveData.board);
       })
       .catch((err) => setError(notifyError(err, "Failed")))
       .finally(() => setLoading(false));
   }, [has]);
+
+  useEffect(() => {
+    const ticking = teamTasks.some(
+      (task) =>
+        task.status === "running" ||
+        task.status === "on_hold" ||
+        task.status === "overdue"
+    );
+    if (!ticking) return;
+    const timer = window.setInterval(() => setListNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [teamTasks]);
+
+  const taskStatusCounts = useMemo(
+    () => statusSummaryCounts(workTasks(teamTasks), listNow),
+    [listNow, teamTasks]
+  );
 
   useEffect(() => {
     if (!has("timesheets")) return;
@@ -83,7 +109,10 @@ function AdminHomePage() {
 
   const pending = summary?.users.pending ?? 0;
   const verified = summary?.users.verified ?? 0;
-  const overdue = summary?.tasks.overdue ?? 0;
+  const overdue =
+    teamTasks.length > 0
+      ? taskStatusCounts.overdue
+      : (summary?.tasks.overdue ?? 0);
   const submitted = summary?.kpis.submitted ?? 0;
   const completed = summary?.tasks.completed ?? 0;
   const running = summary?.tasks.running ?? 0;
@@ -101,6 +130,20 @@ function AdminHomePage() {
   const kpiRejected = summary?.kpis.rejected ?? 0;
 
   const workingNow = live ? live.counts.working : running;
+  const utilizationHint = timesheets
+    ? (() => {
+        const { workMs, officeMs } = timesheets.totals;
+        const idle = timesheets.counts.idle;
+        if (officeMs <= 0) {
+          return workMs > 0 ? "Work logged outside scheduled hours" : "No scheduled hours in this period";
+        }
+        const scheduled = formatDurationMs(officeMs);
+        if (workMs <= 0) {
+          return `${idle} idle · ${scheduled} scheduled`;
+        }
+        return `${formatDurationMs(workMs)} of ${scheduled} · ${idle} idle`;
+      })()
+    : "Open timesheets";
   const todayLabel = new Date().toLocaleDateString(undefined, {
     weekday: "long",
     month: "short",
@@ -173,9 +216,7 @@ function AdminHomePage() {
     {
       label: "Utilization",
       value: timesheets ? `${timesheets.totals.utilization}%` : "—",
-      hint: timesheets
-        ? `${timesheets.counts.idle} idle this week`
-        : "Open timesheets",
+      hint: utilizationHint,
       href: "/timesheets",
       ring: timesheets?.totals.utilization ?? 0,
       color: "#0ea5e9",

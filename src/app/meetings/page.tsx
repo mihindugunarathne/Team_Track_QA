@@ -1304,6 +1304,7 @@ function MeetingCard({
   const canCancel = item.status === "scheduled" && !inProgress && !ended && canManage;
   const canEdit = item.status === "scheduled" && !ended && canManage;
   const canEnd = inProgress && canManage;
+  const showMeetingLink = Boolean(item.meetingLink && !ended && !cancelled);
   const duration = durationLabel(item.startTime, item.endTime);
   const tone = cancelled
     ? { label: "Cancelled", bg: "#EEF1F6", fg: colors.textSecondary }
@@ -1314,7 +1315,7 @@ function MeetingCard({
         : { label: "Scheduled", bg: colors.successSoft, fg: colors.success };
 
   const hasActions = Boolean(
-    item.joined || item.canJoin || item.meetingLink || canCancel || canEnd || canEdit
+    item.joined || item.canJoin || showMeetingLink || canCancel || canEnd || canEdit
   );
 
   return (
@@ -1398,7 +1399,7 @@ function MeetingCard({
               {item.left ? "Rejoin · pause tasks" : "Join · pause tasks"}
             </button>
           ) : null}
-          {item.meetingLink ? (
+          {showMeetingLink ? (
             <a
               href={item.meetingLink}
               target="_blank"

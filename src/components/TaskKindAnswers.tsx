@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
+import { MAX_UPLOAD_FILE_LABEL, uploadFileSizeError } from "@/lib/uploadLimits";
 import { TaskKindView } from "@/lib/types";
 
 export type FieldEntryDraft = { key: string; label: string; selected?: boolean };
@@ -24,7 +26,12 @@ function copyFor(kind: string) {
     return { title: "Dropdown", hint: "Add the dropdown choices for this task.", placeholder: "Dropdown choice", add: "Add dropdown choice" };
   }
   if (kind === "document") {
-    return { title: "Document upload", hint: "Upload the files for this task. PDF or Word.", placeholder: "", add: "" };
+    return {
+      title: "Document upload",
+      hint: `Upload the files for this task (PDF or Word, max ${MAX_UPLOAD_FILE_LABEL} each).`,
+      placeholder: "",
+      add: "",
+    };
   }
   return null;
 }
@@ -62,6 +69,7 @@ export function TaskKindAnswers({
   error?: string;
 }) {
   const kind = kinds.find((item) => item.id === kindId) ?? null;
+  const [docErrors, setDocErrors] = useState<Record<string, string>>({});
 
   function rows(fieldId: string) {
     return entries[fieldId]?.length ? entries[fieldId] : [blankEntry()];
@@ -120,8 +128,28 @@ export function TaskKindAnswers({
                   accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   multiple
                   className="block w-full text-sm"
-                  onChange={(event) => onDocFiles(field.id, Array.from(event.target.files ?? []))}
+                  onChange={(event) => {
+                    const picked = Array.from(event.target.files ?? []);
+                    event.target.value = "";
+                    const invalid = picked.find((file) => uploadFileSizeError(file.size));
+                    if (invalid) {
+                      setDocErrors((current) => ({
+                        ...current,
+                        [field.id]: uploadFileSizeError(invalid.size) ?? "",
+                      }));
+                      return;
+                    }
+                    setDocErrors((current) => {
+                      const next = { ...current };
+                      delete next[field.id];
+                      return next;
+                    });
+                    onDocFiles(field.id, picked);
+                  }}
                 />
+                {docErrors[field.id] ? (
+                  <p className="text-xs font-semibold text-error">{docErrors[field.id]}</p>
+                ) : null}
                 {(docFiles[field.id] ?? []).length ? (
                   <p className="text-xs font-semibold text-muted">
                     {(docFiles[field.id] ?? []).map((file) => file.name).join(", ")}

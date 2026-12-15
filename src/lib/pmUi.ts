@@ -1,6 +1,11 @@
+import { isTaskOverdue } from "./taskSchedule";
+import type { TaskItem } from "./types";
+import { PROJECT_PRIORITIES, type ProjectPriority } from "./types";
 import { colors } from "./theme";
 
 export { colors } from "./theme";
+
+type TaskStatusView = Pick<TaskItem, "status" | "isTimeEnded">;
 
 export function initials(name?: string) {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
@@ -24,6 +29,18 @@ export function displayTaskStatus(status?: string) {
     default:
       return status?.replace(/_/g, " ") ?? "Not Started";
   }
+}
+
+export function displayTaskStatusForTask(task: TaskStatusView) {
+  if (isTaskOverdue(task)) return "Overdue";
+  return displayTaskStatus(task.status);
+}
+
+export function taskStatusToneForTask(task: TaskStatusView) {
+  if (isTaskOverdue(task)) {
+    return { bg: colors.errorSoft, fg: colors.error };
+  }
+  return taskStatusTone(task.status);
 }
 
 export function formatTaskStartedAt(value?: string | null) {
@@ -59,6 +76,28 @@ export function projectStatusTone(status?: string) {
     return { bg: "#EEF1F6", fg: colors.textSecondary };
   }
   return { bg: colors.primarySoft, fg: colors.primary };
+}
+
+export function projectPriorityLabel(priority?: ProjectPriority | string | null) {
+  const match = PROJECT_PRIORITIES.find((item) => item.id === priority);
+  if (match) return match.label;
+  if (!priority) return "";
+  return priority.charAt(0).toUpperCase() + priority.slice(1);
+}
+
+export function projectPriorityTone(priority?: ProjectPriority | string | null) {
+  switch (priority) {
+    case "urgent":
+      return { bg: colors.errorSoft, fg: colors.error };
+    case "high":
+      return { bg: colors.warningSoft, fg: colors.warning };
+    case "medium":
+      return { bg: colors.primarySoft, fg: colors.primary };
+    case "low":
+      return { bg: "#EEF1F6", fg: colors.textSecondary };
+    default:
+      return { bg: "#EEF1F6", fg: colors.textSecondary };
+  }
 }
 
 export function kpiStatusTone(status?: string) {

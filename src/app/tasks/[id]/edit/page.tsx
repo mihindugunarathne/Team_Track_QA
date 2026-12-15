@@ -12,9 +12,11 @@ import { isAssignableProject, memberLabel, ProjectItem, TaskItem } from "@/lib/t
 import { fieldEntriesPayload, FieldEntryDraft, TaskKindAnswers } from "@/components/TaskKindAnswers";
 import { BuiltinTaskExtras } from "@/components/BuiltinTaskExtras";
 import { TaskKindView } from "@/lib/types";
+import { canMutateOwnedTask } from "@/lib/permissions";
 import { usesBugReport, usesTechnicalDocuments } from "@/lib/taskTypes";
 import { ApproximateTimeField } from "@/components/ApproximateTimeField";
 import { approximateTimeError, formatApproximateTime, parseApproximateTime } from "@/lib/approximateTime";
+import { httpsUrlError } from "@/lib/httpsUrl";
 
 type FieldKey = "name" | "time" | "ticket" | "project" | "taskType";
 
@@ -88,6 +90,11 @@ export default function EditTaskPage() {
     ])
       .then(([taskData, projectData, kindData]) => {
         const task = taskData.task;
+        if (!canMutateOwnedTask(user?.permissions, user?.role, user?.id, task)) {
+          notifyErrorMessage("You do not have permission to edit this task.");
+          router.replace("/tasks");
+          return;
+        }
         const list = [...projectData.projects];
         if (task.project && !list.some((item) => item.id === task.project?.id)) {
           list.push({
@@ -155,7 +162,11 @@ export default function EditTaskPage() {
     if (!id) return;
     const nextErrors: Partial<Record<FieldKey, string>> = {};
     if (!taskName.trim()) nextErrors.name = "Please enter a task name.";
-    if (!trelloTicketLink.trim()) nextErrors.ticket = "Ticket link is required.";
+    const ticketErr = httpsUrlError(trelloTicketLink, {
+      required: true,
+      requiredMessage: "Ticket link is required.",
+    });
+    if (ticketErr) nextErrors.ticket = ticketErr;
     const timeError = approximateTimeError(approxHours, approxMinutes, !timeOptional);
     if (timeError) nextErrors.time = timeError;
     if (!projectId) nextErrors.project = "Select a project. Every task must belong to a project.";
@@ -167,6 +178,13 @@ export default function EditTaskPage() {
       return;
     }
     if (!kind) return;
+    if (usesBugReport(kind.name)) {
+      const bugErr = httpsUrlError(bugReportLink, { required: false });
+      if (bugErr) {
+        setError(notifyErrorMessage(bugErr));
+        return;
+      }
+    }
     setSaving(true);
     setError("");
     setFieldErrors({});
@@ -270,6 +288,7 @@ export default function EditTaskPage() {
             clearFieldError("ticket");
           }}
           placeholder="https://..."
+          inputMode="url"
           error={fieldErrors.ticket}
         />
         <label className="block">
@@ -337,12 +356,23 @@ export default function EditTaskPage() {
         />
       </section>
 
-      <button
-        disabled={saving || loading}
-        className="btn-primary disabled:pointer-events-none disabled:opacity-50"
-      >
-        {saving ? "Saving…" : "Save changes"}
-      </button>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="submit"
+          disabled={saving || loading}
+          className="btn-primary disabled:pointer-events-none disabled:opacity-50"
+        >
+          {saving ? "Saving…" : "Save changes"}
+        </button>
+        <button
+          type="button"
+          disabled={saving}
+          className="btn-ghost disabled:pointer-events-none disabled:opacity-50"
+          onClick={() => router.push("/tasks")}
+        >
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }
@@ -353,12 +383,14 @@ function Field({
   onChange,
   placeholder,
   error,
+  inputMode,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   error?: string;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
 }) {
   return (
     <label className="block">
@@ -366,6 +398,7 @@ function Field({
       <input
         value={value}
         placeholder={placeholder}
+        inputMode={inputMode}
         onChange={(e) => onChange(e.target.value)}
         className={error ? "field border-error ring-1 ring-error" : "field"}
         aria-invalid={Boolean(error)}

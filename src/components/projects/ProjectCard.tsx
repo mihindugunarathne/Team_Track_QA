@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { projectStatusTone } from "@/lib/pmUi";
-import { colors } from "@/lib/theme";
+import { ProjectPriorityBadge } from "@/components/projects/ProjectPriorityBadge";
 import { ProjectItem, projectStatusLabel } from "@/lib/types";
 
 function formatDate(value?: string | null) {
@@ -27,11 +27,10 @@ export function ProjectCard({
   const team = project.teamMembers?.length ?? 0;
   const due = formatDate(project.dueDate);
   const progress = project.progress ?? 0;
-  const urgent = project.priority === "urgent" || project.priority === "high";
 
   return (
-    <article className="rounded-2xl border border-border bg-surface p-4 shadow-[0_1px_2px_rgba(21,32,51,0.05)]">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <article className="max-w-full min-w-0 overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-[0_1px_2px_rgba(21,32,51,0.05)]">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <Link href={`/projects/${project.id}`} className="flex min-w-0 flex-1 items-start gap-3">
           <span
             className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-extrabold"
@@ -39,26 +38,44 @@ export function ProjectCard({
           >
             {(project.projectCode || project.name).slice(0, 2).toUpperCase()}
           </span>
-          <div className="min-w-0">
-            <h3 className="text-[17px] font-extrabold leading-6 tracking-tight text-foreground">
+          <div className="min-w-0 flex-1">
+            <h3
+              className="line-clamp-2 break-words text-[17px] font-extrabold leading-6 tracking-tight text-foreground [overflow-wrap:anywhere]"
+              title={project.name}
+            >
               {project.name}
             </h3>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
-              <span>{project.client?.name || "No client"}</span>
+            <div className="mt-1.5 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+              <span
+                className="max-w-full min-w-0 break-words [overflow-wrap:anywhere]"
+                title={project.client?.name || "No client"}
+              >
+                {project.client?.name || "No client"}
+              </span>
               {project.projectCode ? (
                 <>
-                  <span className="text-border" aria-hidden>
+                  <span className="shrink-0 text-border" aria-hidden>
                     ·
                   </span>
-                  <span>{project.projectCode}</span>
+                  <span
+                    className="max-w-full min-w-0 break-words [overflow-wrap:anywhere]"
+                    title={project.projectCode}
+                  >
+                    {project.projectCode}
+                  </span>
                 </>
               ) : null}
               {owner ? (
                 <>
-                  <span className="text-border" aria-hidden>
+                  <span className="shrink-0 text-border" aria-hidden>
                     ·
                   </span>
-                  <span>{owner}</span>
+                  <span
+                    className="max-w-full min-w-0 break-words [overflow-wrap:anywhere]"
+                    title={owner}
+                  >
+                    {owner}
+                  </span>
                 </>
               ) : null}
               <span
@@ -67,22 +84,17 @@ export function ProjectCard({
               >
                 {projectStatusLabel(project.status)}
               </span>
-              {urgent ? (
-                <span
-                  className="inline-flex min-h-6 items-center rounded-md px-2 text-[12px] font-semibold"
-                  style={{ background: colors.warningSoft, color: colors.warning }}
-                >
-                  {project.priority === "urgent" ? "Urgent" : "High"}
-                </span>
-              ) : null}
+              <ProjectPriorityBadge priority={project.priority} />
             </div>
             {project.description ? (
-              <p className="mt-2 line-clamp-2 text-sm leading-6 text-muted">{project.description}</p>
+              <p className="mt-2 line-clamp-2 break-words text-sm leading-6 text-muted [overflow-wrap:anywhere]">
+                {project.description}
+              </p>
             ) : null}
           </div>
         </Link>
 
-        <div className="flex flex-wrap items-center gap-1 sm:justify-end">
+        <div className="flex shrink-0 flex-wrap items-center gap-1 sm:justify-end">
           <Link
             href={`/projects/${project.id}`}
             className="btn-primary"

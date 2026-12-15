@@ -8,6 +8,7 @@ import {
   startTask,
   startTaskTimer,
 } from "@/lib/employee";
+import { checklistIncompleteMessage } from "@/lib/taskChecklist";
 import { TaskItem } from "@/lib/types";
 
 export function TaskActions({
@@ -32,6 +33,13 @@ export function TaskActions({
   const [afterHoursOpen, setAfterHoursOpen] = useState(false);
   const [afterHoursReason, setAfterHoursReason] = useState("");
   const [afterHoursKind, setAfterHoursKind] = useState<"start" | "timer">("start");
+
+  function blockComplete(): boolean {
+    const message = checklistIncompleteMessage(task);
+    if (!message) return false;
+    onError(message);
+    return true;
+  }
 
   async function run(action: () => Promise<{ task: TaskItem; related?: TaskItem[] }>) {
     onBusy(task.id);
@@ -131,6 +139,7 @@ export function TaskActions({
             disabled={busy}
             className="btn-success"
             onClick={() => {
+              if (blockComplete()) return;
               if (task.isTimeEnded) setOvertimeOpen(true);
               else void run(() => completeTask(task.id, userId));
             }}
@@ -182,6 +191,7 @@ export function TaskActions({
               disabled={busy || !overtimeReason.trim()}
               className="btn-success"
               onClick={() => {
+                if (blockComplete()) return;
                 setOvertimeOpen(false);
                 void run(() => completeTask(task.id, userId, overtimeReason.trim()));
                 setOvertimeReason("");

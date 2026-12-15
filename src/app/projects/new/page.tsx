@@ -8,6 +8,12 @@ import { apiForm, apiRequest } from "@/lib/api";
 import { useBreadcrumbs } from "@/components/Breadcrumbs";
 import { PageHeader } from "@/components/PageHeader";
 import { CardSkeleton } from "@/components/ui/Skeleton";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { fetchTasks } from "@/lib/employee";
+import {
+  primaryOpenProjectTask,
+  projectCompleteBlockerMessage,
+} from "@/lib/projectCompletion";
 import {
   AdminUser,
   PROJECT_PRIORITIES,
@@ -17,9 +23,23 @@ import {
   ProjectItem,
   ProjectPriority,
   ProjectStatus,
+  TaskItem,
   memberLabel,
   userDesignations,
 } from "@/lib/types";
+import {
+  isDueAfterStart,
+  minDueDateAfterStart,
+  PROJECT_DUE_AFTER_START_MESSAGE,
+} from "@/lib/projectDates";
+import {
+  MAX_PROJECT_CODE_LENGTH,
+  MAX_PROJECT_NAME_LENGTH,
+  projectCodeError,
+  projectNameError,
+} from "@/lib/projectLimits";
+import { estimateProjectDays } from "@/lib/projectEstimatedDays";
+import type { AppSettings } from "@/lib/types";
 
 function personId(value: { id?: string } | string | null | undefined) {
   if (typeof value === "string") return value;
@@ -42,7 +62,7 @@ function ProjectForm() {
   const [priority, setPriority] = useState<ProjectPriority>("medium");
   const [startDate, setStartDate] = useState("");
   const [dueDate, setDueDate] = useState("");
-  const [estimatedHours, setEstimatedHours] = useState("");
+  const [estimatedDays, setEstimatedDays] = useState("");
   const [afterHoursAllowed, setAfterHoursAllowed] = useState(false);
   const [mustFinishToday, setMustFinishToday] = useState(false);
   const [tags, setTags] = useState<string[]>([]);
@@ -52,13 +72,18 @@ function ProjectForm() {
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [companySettings, setCompanySettings] = useState<AppSettings | null>(null);
+  const [daysManual, setDaysManual] = useState(false);
+  const [completeBlocker, setCompleteBlocker] = useState<TaskItem | null>(null);
 
   useEffect(() => {
     async function load() {
-      const [clientsData, usersData] = await Promise.all([
+      const [clientsData, usersData, settingsData] = await Promise.all([
         apiRequest<{ clients: ProjectClient[] }>("/api/admin/clients"),
         apiRequest<{ users: AdminUser[] }>("/api/users"),
+        apiRequest<{ settings: AppSettings }>("/api/admin/settings").catch(() => null),
       ]);
+      if (settingsData?.settings) setCompanySettings(settingsData.settings);
       setClients(clientsData.clients);
       setUsers(usersData.users.filter((user) => user.isVerified || user.status === "verified"));
       if (!projectId) {
@@ -85,7 +110,10 @@ function ProjectForm() {
         setPriority(project.priority ?? "medium");
         setStartDate(project.startDate?.slice(0, 10) ?? "");
         setDueDate(project.dueDate?.slice(0, 10) ?? "");
-        setEstimatedHours(project.estimatedHours != null ? String(project.estimatedHours) : "");
+        setEstimatedDays(
+          project.estimatedHours != null ? String(Math.round(project.estimatedHours)) : ""
+        );
+        setDaysManual(true);
         setAfterHoursAllowed(Boolean(project.afterHoursAllowed));
         setMustFinishToday(Boolean(project.mustFinishToday));
         setTags(project.tags ?? []);
@@ -110,12 +138,29 @@ function ProjectForm() {
     });
   }, [teamQuery, users]);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!name.trim() || !ownerId) {
-      setError(notifyErrorMessage("Name and owner are required."));
-      return;
-    }
+  useEffect(() => {
+    if (daysManual || !companySettings) return;
+    const next = estimateProjectDays(startDate, dueDate, companySettings);
+    if (next == null) return;
+    setEstimatedDays(String(next));
+  }, [startDate, dueDate, companySettings, daysManual]);
+
+  function onStartDateChange(value: string) {
+    setStartDate(value);
+    setDaysManual(false);
+  }
+
+  function onDueDateChange(value: string) {
+    setDueDate(value);
+    setDaysManual(false);
+  }
+
+  function onEstimatedDaysChange(value: string) {
+    setDaysManual(true);
+    setEstimatedDays(value.replace(/\D/g, ""));
+  }
+
+  async function saveProject() {
     setLoading(true);
     setError("");
     try {
@@ -126,7 +171,7 @@ function ProjectForm() {
       } else if (clientId) {
         form.append("clientId", clientId);
       }
-      form.append("projectCode", projectCode);
+      form.append("projectCode", projectCode.trim());
       form.append("description", description);
       form.append("ownerId", ownerId);
       form.append("teamMemberIds", JSON.stringify(teamMemberIds));
@@ -134,7 +179,7 @@ function ProjectForm() {
       form.append("priority", priority);
       form.append("startDate", startDate);
       form.append("dueDate", dueDate);
-      form.append("estimatedHours", estimatedHours);
+      form.append("estimatedHours", estimatedDays);
       form.append("afterHoursAllowed", afterHoursAllowed ? "true" : "false");
       form.append("mustFinishToday", mustFinishToday ? "true" : "false");
       form.append("tags", JSON.stringify(tags));
@@ -153,6 +198,51 @@ function ProjectForm() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const nameErr = projectNameError(name);
+    if (nameErr) {
+      setError(notifyErrorMessage(nameErr));
+      return;
+    }
+    if (!ownerId) {
+      setError(notifyErrorMessage("Name and owner are required."));
+      return;
+    }
+    if (!isDueAfterStart(startDate, dueDate)) {
+      setError(notifyErrorMessage(PROJECT_DUE_AFTER_START_MESSAGE));
+      return;
+    }
+    const codeErr = projectCodeError(projectCode);
+    if (codeErr) {
+      setError(notifyErrorMessage(codeErr));
+      return;
+    }
+    if (estimatedDays.trim()) {
+      const days = Number(estimatedDays);
+      if (!Number.isFinite(days) || days < 0) {
+        setError(notifyErrorMessage("Estimated days must be zero or greater."));
+        return;
+      }
+    }
+
+    if (status === "completed" && projectId) {
+      try {
+        const data = await fetchTasks({ projectId, limit: 500 });
+        const blocker = primaryOpenProjectTask(data.tasks ?? []);
+        if (blocker) {
+          setCompleteBlocker(blocker);
+          return;
+        }
+      } catch (err) {
+        setError(notifyError(err, "Unable to verify project tasks."));
+        return;
+      }
+    }
+
+    await saveProject();
   }
 
   useBreadcrumbs(
@@ -194,17 +284,19 @@ function ProjectForm() {
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field
                 label="Project name"
-                hint="Required. Keep it short enough to scan in a list."
+                hint={`Required. Up to ${MAX_PROJECT_NAME_LENGTH} characters.`}
                 value={name}
-                onChange={setName}
+                onChange={(value) => setName(value.slice(0, MAX_PROJECT_NAME_LENGTH))}
                 required
+                maxLength={MAX_PROJECT_NAME_LENGTH}
                 placeholder="Emp Track App"
               />
               <Field
                 label="Project code"
-                hint="Filled automatically. Change it only if you need a custom code."
+                hint={`Filled automatically. Up to ${MAX_PROJECT_CODE_LENGTH} characters if you edit it.`}
                 value={projectCode}
-                onChange={setProjectCode}
+                onChange={(value) => setProjectCode(value.slice(0, MAX_PROJECT_CODE_LENGTH))}
+                maxLength={MAX_PROJECT_CODE_LENGTH}
               />
             </div>
             <label className="mt-4 block">
@@ -399,15 +491,20 @@ function ProjectForm() {
                 })}
               </div>
             </div>
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              <Field label="Start date" type="date" value={startDate} onChange={setStartDate} />
-              <Field label="Due date" type="date" value={dueDate} onChange={setDueDate} />
+            <div className="mt-4 grid gap-4 sm:grid-cols-3 sm:items-end">
+              <Field label="Start date" type="date" value={startDate} onChange={onStartDateChange} />
               <Field
-                label="Estimated hours"
-                hint="Optional planning number."
-                value={estimatedHours}
-                onChange={setEstimatedHours}
-                placeholder="80"
+                label="Due date"
+                type="date"
+                value={dueDate}
+                min={minDueDateAfterStart(startDate)}
+                onChange={onDueDateChange}
+              />
+              <Field
+                label="Estimated days"
+                value={estimatedDays}
+                onChange={onEstimatedDaysChange}
+                placeholder="Auto"
               />
             </div>
           </section>
@@ -497,6 +594,21 @@ function ProjectForm() {
           </div>
         </>
       )}
+
+      {completeBlocker ? (
+        <ConfirmDialog
+          title="Complete the task first"
+          body={projectCompleteBlockerMessage(completeBlocker)}
+          confirmLabel="Open task"
+          cancelLabel="OK"
+          confirmTone="primary"
+          onConfirm={() => {
+            setCompleteBlocker(null);
+            router.push("/tasks");
+          }}
+          onCancel={() => setCompleteBlocker(null)}
+        />
+      ) : null}
     </form>
   );
 }
@@ -533,6 +645,8 @@ function Field({
   type = "text",
   required,
   placeholder,
+  min,
+  maxLength,
 }: {
   label: string;
   hint?: string;
@@ -541,6 +655,8 @@ function Field({
   type?: string;
   required?: boolean;
   placeholder?: string;
+  min?: string;
+  maxLength?: number;
 }) {
   return (
     <label className="block">
@@ -550,6 +666,8 @@ function Field({
         required={required}
         value={value}
         placeholder={placeholder}
+        min={min}
+        maxLength={maxLength}
         onChange={(event) => onChange(event.target.value)}
         className="field"
       />

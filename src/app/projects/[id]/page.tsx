@@ -14,13 +14,21 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { CardSkeleton } from "@/components/ui/Skeleton";
+import { ExpandableText } from "@/components/ui/ExpandableText";
 import { displayTaskStatus, projectStatusTone, taskStatusTone } from "@/lib/pmUi";
+import { ProjectPriorityBadge } from "@/components/projects/ProjectPriorityBadge";
 import { TaskDocuments } from "@/components/TaskDocuments";
 import { TaskActions } from "@/components/employee/TaskActions";
 import { TaskTimerPanel } from "@/components/employee/TaskTimerPanel";
 import { FilterChips } from "@/components/ui/FilterChips";
 import { LoadMoreButton } from "@/components/ui/LoadMore";
-import { ProjectItem, TaskItem, TaskStatus, projectStatusLabel } from "@/lib/types";
+import {
+  ProjectItem,
+  TaskItem,
+  TaskStatus,
+  isAssignableProject,
+  projectStatusLabel,
+} from "@/lib/types";
 import { groupWorkflowTasks } from "@/lib/taskWorkflow";
 import { WorkflowPipeline } from "@/components/WorkflowPipeline";
 
@@ -100,29 +108,50 @@ export default function ProjectDetailPage() {
   const owner = project.owner
     ? `${project.owner.firstName} ${project.owner.lastName}`.trim()
     : "";
+  const canAddTask = isAssignableProject(project);
 
   return (
     <div className="space-y-6">
-      <section className="rounded-2xl border border-border bg-surface p-5 shadow-[0_1px_2px_rgba(21,32,51,0.05)]">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0">
-            <h1 className="text-[24px] font-extrabold tracking-tight">{project.name}</h1>
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
-              <span>{project.client?.name ?? "No client"}</span>
+      <section className="max-w-full min-w-0 overflow-hidden rounded-2xl border border-border bg-surface p-5 shadow-[0_1px_2px_rgba(21,32,51,0.05)]">
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <h1
+              className="break-words text-[24px] font-extrabold tracking-tight [overflow-wrap:anywhere]"
+              title={project.name}
+            >
+              {project.name}
+            </h1>
+            <div className="mt-1.5 flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+              <span
+                className="max-w-full min-w-0 break-words [overflow-wrap:anywhere]"
+                title={project.client?.name ?? "No client"}
+              >
+                {project.client?.name ?? "No client"}
+              </span>
               {project.projectCode ? (
                 <>
-                  <span className="text-border" aria-hidden>
+                  <span className="shrink-0 text-border" aria-hidden>
                     ·
                   </span>
-                  <span>{project.projectCode}</span>
+                  <span
+                    className="max-w-full min-w-0 break-words [overflow-wrap:anywhere]"
+                    title={project.projectCode}
+                  >
+                    {project.projectCode}
+                  </span>
                 </>
               ) : null}
               {owner ? (
                 <>
-                  <span className="text-border" aria-hidden>
+                  <span className="shrink-0 text-border" aria-hidden>
                     ·
                   </span>
-                  <span>{owner}</span>
+                  <span
+                    className="max-w-full min-w-0 break-words [overflow-wrap:anywhere]"
+                    title={owner}
+                  >
+                    {owner}
+                  </span>
                 </>
               ) : null}
               <span
@@ -131,9 +160,10 @@ export default function ProjectDetailPage() {
               >
                 {projectStatusLabel(project.status)}
               </span>
+              <ProjectPriorityBadge priority={project.priority} />
             </div>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex shrink-0 flex-wrap gap-2">
             {useMemberApi ? null : (
               <Link
                 href={`/projects/new?projectId=${project.id}`}
@@ -142,16 +172,23 @@ export default function ProjectDetailPage() {
                 Edit
               </Link>
             )}
-            <Link
-              href={`/tasks/new?projectId=${project.id}`}
-              className="btn-primary"
-            >
-              Add task
-            </Link>
+            {canAddTask ? (
+              <Link
+                href={`/tasks/new?projectId=${project.id}`}
+                className="btn-primary"
+              >
+                Add task
+              </Link>
+            ) : null}
           </div>
         </div>
         {project.description ? (
-          <p className="mt-3 text-sm leading-6 text-muted">{project.description}</p>
+          <div className="mt-3">
+            <ExpandableText
+              text={project.description}
+              className="text-sm leading-6 text-muted"
+            />
+          </div>
         ) : null}
         <div className="mt-4 border-t border-border pt-4">
           <p className="mb-1.5 text-[12px] font-semibold text-muted">Progress</p>
@@ -178,11 +215,17 @@ export default function ProjectDetailPage() {
             .length === 0 ? (
           <EmptyState
             title="No tasks"
-            body="Add a task to this project."
+            body={
+              canAddTask
+                ? "Add a task to this project."
+                : "This project is on hold or closed, so new tasks cannot be added."
+            }
             action={
-              <Link href={`/tasks/new?projectId=${project.id}`} className="btn-primary text-sm">
-                Add task
-              </Link>
+              canAddTask ? (
+                <Link href={`/tasks/new?projectId=${project.id}`} className="btn-primary text-sm">
+                  Add task
+                </Link>
+              ) : undefined
             }
           />
         ) : (
