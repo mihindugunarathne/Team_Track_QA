@@ -122,13 +122,14 @@ export function isTaskOwner(
 
 /** Staff `tasks` may change any task. `task_edit` only covers the owner's own tasks. */
 export function canMutateOwnedTask(
-  permissions: AppPermission[] | undefined,
+  permissions: unknown,
   role: string | undefined,
   userId: string | undefined,
   task?: { createdBy?: { id?: unknown } | null } | null
 ) {
-  if (hasPermission(permissions, role, "tasks")) return true;
-  if (!hasPermission(permissions, role, "task_edit")) return false;
+  const normalized = normalizePermissions(permissions);
+  if (hasPermission(normalized, role, "tasks")) return true;
+  if (!hasPermission(normalized, role, "task_edit")) return false;
   return isTaskOwner(userId, task);
 }
 

@@ -5,8 +5,6 @@ import { colors } from "./theme";
 
 export { colors } from "./theme";
 
-type TaskStatusView = Pick<TaskItem, "status" | "isTimeEnded">;
-
 export function initials(name?: string) {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
@@ -31,12 +29,12 @@ export function displayTaskStatus(status?: string) {
   }
 }
 
-export function displayTaskStatusForTask(task: TaskStatusView) {
+export function displayTaskStatusForTask(task: TaskItem) {
   if (isTaskOverdue(task)) return "Overdue";
   return displayTaskStatus(task.status);
 }
 
-export function taskStatusToneForTask(task: TaskStatusView) {
+export function taskStatusToneForTask(task: TaskItem) {
   if (isTaskOverdue(task)) {
     return { bg: colors.errorSoft, fg: colors.error };
   }
